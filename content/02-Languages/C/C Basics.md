@@ -8,6 +8,11 @@
 
 - `#include <stdio.h>` brings in input/output functions.
 - `printf("Hello C!");` prints text to stdout.
+- scanf("%d", &age); takes inputs "Reads one word"
+- scanf("%d %d", &x, &y); multiple inputs
+- fgets(name, sizeof(name), stdin); Reads line like `getline()` in C++
+
+
 
 ## 2. Strings in C
 
@@ -296,3 +301,376 @@ printf("height @ %zu\n", offsetof(human_t, height));
 ```
 
 To remove padding deliberately (for example for wire formats or hardware registers), compilers offer `__attribute__((packed))` or `#pragma pack`, at the cost of misaligned access.
+
+
+## 11. Unions
+
+A `union` looks like a `struct` in syntax, but allocates memory in the exact opposite way: instead of placing fields sequentially one after another, **all members of a `union` share the exact same starting memory address** (overlapping memory).
+
+- A `struct` reserves enough space to hold **all** fields simultaneously (`AND`).
+- A `union` reserves enough space to hold only **one** member at a time (`OR`).
+- `sizeof(union)` equals the size of its **largest member**, rounded up to a multiple of the strictest alignment requirement among its members (the same trailing padding rule from section 10.1).
+
+```C
+struct S {
+    char   c;    // offset 0 (+ 3 bytes padding)
+    int    i;    // offset 4
+    double d;    // offset 8
+};               // sizeof(struct S) = 16 bytes
+
+union U {
+    char   c;    // offset 0
+    int    i;    // offset 0
+    double d;    // offset 0
+};               // sizeof(union U) = 8 bytes (size of largest member: double)
+```
+
+
+Memory layout comparison:
+```Plaintext
+struct S (16 bytes — separate slots):
+[ c | pad |      i (4B)      |           d (8B)           ]
+0   1     4                  8                            15
+
+union U (8 bytes — the same 8 bytes viewed 3 ways):
+[                         d (8B)                          ]
+[         i (4B)         ]
+[ c ]
+0   1                    4                                7
+```
+
+- **Gotcha (Overwriting & Blindness):** Writing to `u.d` populates all 8 bytes. If you subsequently write to `u.i`, you overwrite the first 4 bytes of `u.d` and corrupt its value. A `union` only holds **one valid value at any instant**, and C does not track which member was written last.
+    
+- **Alignment still applies:** If a `union` contains `char buf[5]` (5 bytes, alignment 1) and `int x` (4 bytes, alignment 4), `sizeof` is **8 bytes**, not 5—rounded up to match the `int` alignment.
+    
+
+### 11.1 Tagged Unions (Discriminated Unions)
+
+Because a raw `union` is "blind" to its active type, systems code almost always wraps a `union` inside a `struct` alongside an `enum` tag that records which field is currently valid. This pattern is called a **tagged union** (or **sum type**).
+
+```C
+typedef enum {
+    TYPE_INT,
+    TYPE_FLOAT,
+    TYPE_STRING
+} value_type_t;
+
+typedef struct {
+    value_type_t type;       // tag: tracks which union member is active
+    union {
+        int   as_int;
+        float as_float;
+        char *as_string;
+    } data;                  // payload: 8 bytes (size of char *)
+} dynamic_val_t;
+```
+
+- **Why this matters:** Without a `union`, representing a dynamic value (like an object in Python, JSON, or the `Snek` runtime) would waste space storing an `int`, `float`, and `char *` side by side. With a tagged union, `dynamic_val_t` takes `4 bytes (tag) + 4 bytes (padding) + 8 bytes (union) = 16 bytes` total regardless of how many variants you add.
+    
+- **Rule of thumb:** Always check `val.type` before reading `val.data.<member>`, and update `val.type` every time you write a new variant.
+
+### 11.2 Type Punning & Systems Use Cases
+
+Beyond saving memory, unions let you inspect the **exact same raw bytes** through different type lenses without copying data or violating strict aliasing rules.
+
+1. **Type punning (Networking & Endianness):** In C (C99/C11+), reading a different union member than the one last written is explicitly allowed for inspecting raw byte representations (unlike C++, where it is undefined behavior).
+```C
+#include <stdint.h>
+
+typedef union {
+    uint32_t full_ip;      // view as a single 32-bit integer
+    uint8_t  octets[4];    // view as 4 individual bytes
+} ipv4_t;
+
+ipv4_t addr;
+addr.full_ip = 0xC0A80101; // access individual bytes via addr.octets[0..3]
+```
+
+2. **OS Kernel & Syscall Interfaces:** Linux system calls use unions to pass flexible user context into the kernel without bloating kernel structures. For example, `epoll_data_t` lets you attach either a file descriptor (`int fd`) or a pointer to a connection struct (`void *ptr`) in the same 8-byte slot:
+```C
+typedef union epoll_data {
+    void    *ptr;
+    int      fd;
+    uint32_t u32;
+    uint64_t u64;
+} epoll_data_t;
+```
+
+## 12. Stack vs. Heap & Dynamic Memory
+
+Both the stack and the heap live in the same physical DRAM; the difference lies in **who manages the virtual memory pages, how allocation/deallocation works, and object lifetime**.
+
+--> PLZ REVIEW THIS NOTE FIRST [[It's ALL about Memory]]
+
+---
+
+### 12.1 Process Virtual Address Space
+
+When Linux loads a C binary, the kernel gives the process a private virtual address space laid out as follows:
+
+```text
+0xFFFFFFFFFFFFFFFF  +---------------------------+
+                    |       Kernel Space        |  (unaccessible from user space — Ring 0)
+0x00007FFFFFFFFFFF  +---------------------------+
+                    |           Stack           |  <-- grows downward (lower addresses)
+                    |             |             |
+                    |             v             |
+                    |                           |
+                    |    (unmapped virtual gap) |
+                    |                           |
+                    |             ^             |
+                    |             |             |
+                    |           Heap            |  <-- grows upward (higher addresses)
+                    +---------------------------+
+                    |    .bss (uninitialized)   |  (globals/statics zero-filled)
+                    +---------------------------+
+                    |    .data (initialized)    |  (globals/statics with values)
+                    +---------------------------+
+                    |    .rodata (read-only)    |  (string literals like "Hello")
+                    +---------------------------+
+                    |    .text (machine code)   |  (executable instructions, r-x)
+0x0000000000400000  +---------------------------+
+
+```
+
+The stack starts near the top and grows downward; the heap starts above `.bss` and grows upward, leaving a large unmapped gap so they do not collide.
+
+---
+
+### 12.2 The Stack (Automatic Memory)
+
+The stack is a fast **LIFO (Last-In, First-Out)** region managed automatically by the compiler and CPU.
+
+* **How it works:** On x86-64, the `rsp` register (Stack Pointer) tracks the current top of the stack. Calling a function pushes a **stack frame** containing the return address, arguments, and local variables.
+* **Why it is fast:** Allocation and cleanup take a single CPU instruction (`sub rsp, N` on entry; `add rsp, N` on `return`). Memory is **not** zeroed on return—`rsp` simply moves back and subsequent calls overwrite old bytes.
+
+```c
+void calculate(int a) {
+    int b = a * 2;     // allocated in calculate's stack frame
+    char c = 'X';      // allocated next to b
+}                      // rsp resets on return; b and c are dead
+
+int main(void) {
+    int x = 10;        // allocated in main's stack frame
+    calculate(x);
+    return 0;
+}
+
+```
+
+**Limitations of the stack:**
+
+1. **Small fixed size:** Typically **8 MB** on Linux (`ulimit -s`). Deep recursion or huge local arrays (`int arr[5000000];`) push `rsp` past the stack boundary into an unmapped **guard page**, triggering `SIGSEGV` (stack overflow).
+2. **Compile-time size:** Sizes must be known at compile time (avoid C99 Variable-Length Arrays `int arr[n];`, as overflow cannot be caught).
+3. **Scope-bound lifetime:** Local variables vanish when the function returns. Returning `&local_var` yields a dangling pointer.
+
+---
+
+### 12.3 The Heap & Dynamic Allocation API (`<stdlib.h>`)
+
+The heap is a large pool for **runtime-sized** allocations that persist until you explicitly release them. C has no garbage collector; you manage heap memory manually through four functions:
+
+| Function | Behavior |
+| --- | --- |
+| `void *malloc(size_t size)` | Allocates `size` contiguous bytes. Memory is **uninitialized** (contains garbage values). Returns `NULL` on failure. |
+| `void *calloc(size_t n, size_t size)` | Allocates `n * size` bytes, **zero-initializes (`0x00`)** every byte, and guards against `n * size` integer overflow. |
+| `void *realloc(void *ptr, size_t new_size)` | Resizes an existing allocation. Extends in place if adjacent space is free; otherwise allocates a new block, copies old bytes, frees the old block, and returns the new pointer. |
+| `void free(void *ptr)` | Releases a heap block back to the allocator. `free(NULL)` is a safe no-op. |
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int n = 5;
+    // Use sizeof(*arr) so changing the pointer type automatically updates the size
+    int *arr = malloc(n * sizeof(*arr));
+    if (arr == NULL) {
+        perror("malloc failed");
+        return 1;
+    }
+
+    for (int i = 0; i < n; i++) {
+        arr[i] = (i + 1) * 10;
+    }
+
+    // Safe realloc pattern: never assign directly back to arr
+    int *temp = realloc(arr, 10 * sizeof(*arr));
+    if (temp == NULL) {
+        free(arr);   // original block is still intact and must be freed
+        return 1;
+    }
+    arr = temp;
+
+    free(arr);
+    arr = NULL;      // prevent accidental use-after-free
+    return 0;
+}
+
+```
+
+* **Gotcha (`realloc`):** Writing `arr = realloc(arr, new_size);` overwrites your only pointer with `NULL` if allocation fails, leaking the original block. Always assign to a `temp` pointer first.
+
+---
+
+### 12.4 Under the Hood (`glibc`, `brk`/`mmap`, and Block Headers)
+
+`malloc` is a user-space library function (`ptmalloc` in `glibc` on Linux), **not** a system call. Calling the kernel for every small allocation would incur heavy context-switch overhead, so the allocator requests memory in bulk and manages sub-allocations itself:
+
+1. **Bulk kernel requests:**
+* **`brk()` / `sbrk()`:** Moves the heap's upper boundary (the *program break*) upward to grab chunks (e.g., 132 KB) for small and medium allocations.
+* **`mmap()`:** Maps independent anonymous virtual pages for large allocations (typically $\ge 128\text{ KB}$ on Linux) so `free()` can return them directly to the OS via `munmap()` without fragmenting the main heap.
+
+
+2. **Splitting & Free Lists:** `glibc` slices large chunks to satisfy `malloc()` calls and tracks released chunks in linked **free lists (bins)**, splitting free blocks and merging adjacent free blocks (**coalescing**).
+3. **How `free(ptr)` knows how many bytes to free:** The allocator reserves extra bytes right before the pointer it returns and stores a hidden **metadata header** containing the block size and status flags:
+
+```text
+Actual heap allocation:
++------------------------+------------------------------------+
+|  Header (Metadata)     |        User Data (24 Bytes)        |
+|  Size = 32 | Flags     |  [0] [1] [2] ...             [23]  |
++------------------------+------------------------------------+
+                         ^
+                         |
+               Pointer returned by malloc() (ptr)
+
+```
+
+When `free(ptr)` runs, it steps backward (`ptr - sizeof(header)`), reads the block size, and marks the chunk free.
+
+---
+
+### 12.5 Stack vs. Heap Summary
+
+| Aspect | Stack | Heap |
+| --- | --- | --- |
+| **Management** | Automatic (compiler + CPU) | Manual (`malloc` / `free`) |
+| **Speed** | Very fast (single `rsp` register adjustment) | Slower (free-list search, metadata, occasional syscalls) |
+| **Max size** | Small and fixed (~8 MB on Linux) | Large (bounded by system RAM + swap) |
+| **Size resolution** | Known at compile time | Determined dynamically at runtime |
+| **Lifetime** | Ends when function/scope exits | Persists until `free()` or process exit |
+| **Fragmentation** | None (strict LIFO order) | Subject to external/internal fragmentation |
+| **Cross-function sharing** | Unsafe to return local addresses | Designed for passing pointers across functions |
+
+---
+
+### 12.6 The 5 Deadly C Memory Bugs
+
+1. **Memory leak:** Allocating with `malloc`/`calloc` and losing the pointer or forgetting `free()`. Fatal for long-running servers (triggers the Linux OOM killer)
+2. **Dangling pointer / Use-After-Free (UAF):** Reading or writing through a pointer after calling `free(ptr)`, or returning the address of a local stack variable.
+3. **Double free:** Calling `free(ptr)` twice on the same address, corrupting allocator free lists and crashing the process.
+4. **Heap buffer overflow:** Writing past the end of an allocated buffer, overwriting the hidden allocator header of the adjacent heap block and causing a delayed crash on a future `malloc`/`free`.
+5. **NULL dereference:** Failing to check `if (ptr == NULL)` after allocation and dereferencing `NULL` (`SIGSEGV`).
+
+* **Tooling tip:** Compile with AddressSanitizer during development to catch leaks, buffer overflows, and use-after-free bugs immediately with exact line numbers:
+```bash
+gcc -g -fsanitize=address main.c -o app
+```
+
+
+
+## 13. Advanced Pointers
+
+On a 64-bit system, every pointer—regardless of type or indirection depth—is still an **8-byte virtual address**. What changes across these three constructs is how the compiler interprets that address, how many dereferences it emits, and whether type/stride metadata is preserved or stripped.
+### 13.1 Pointer to Pointer (`T **`)
+
+A standard pointer (`int *p`) stores the address of a value. 
+A **pointer to a pointer** (`int **pp`) stores the address of another pointer variable.
+
+```Plaintext
+Variable:       pp                  p                   x
+Address:     0x3000              0x2000              0x1000
+Value:     [ 0x2000 ]  -------> [ 0x1000 ]  -------> [   42   ]
+Type:        int **              int *                int
+```
+
+- `pp` evaluates to `0x2000` (the address of `p`).
+    
+- `*pp` evaluates to `0x1000` (the value stored in `p`, i.e., the address of `x`).
+    
+- `**pp` evaluates to `42` (the value of `x`).
+
+**Primary Systems Use Cases:**
+
+1. **Mutating a caller's pointer (out-parameters):** Because C passes all arguments by value, passing `int *p` to a function only passes a copy of the address. To make a function allocate memory and update the caller's pointer variable itself, pass `&p` (`int **`):
+
+```C
+#include <stdlib.h>
+
+void allocate_int(int **pp, int val) {
+    *pp = malloc(sizeof(**pp));   // updates the caller's pointer
+    if (*pp != NULL) {
+        **pp = val;               // writes into the newly allocated heap slot
+    }
+}
+
+int main(void) {
+    int *p = NULL;
+    allocate_int(&p, 99);
+    free(p);
+    return 0;
+}
+```
+
+_(Standard library functions like `getline(&lineptr, &n, stdin)` and `strtol(str, &endptr, 10)` rely on this exact pattern)._
+
+2. **Dynamic 2D / jagged arrays:** Allocating an array of row pointers on the heap (`int **matrix = malloc(rows * sizeof(*matrix));`), where each `matrix[i]` points to its own independently allocated row.
+### 13.2 Array of Pointers (`T *arr[N]`)
+
+Unlike a standard array (`int nums[3]`) that stores values contiguously, an **array of pointers** stores contiguous 8-byte memory addresses, each pointing to a separate location.
+```C
+const char *langs[3] = {"C", "Python", "Rust"};
+```
+
+```Plaintext
+Stack (contiguous array of 3 pointers = 24 bytes):
++--------------------+--------------------+--------------------+
+| langs[0]: 0x401000 | langs[1]: 0x401002 | langs[2]: 0x401009 |
++---------|----------+---------|----------+---------|----------+
+          |                    |                    |
+          v                    v                    v
+.rodata: ['C','\0']    ['P','y','t','h','o','n','\0']   ['R','u','s','t','\0']
+```
+
+- **Why this matters (Jagged strings):** A 2D char array like `char langs[3][20]` wastes space padding short strings to 20 bytes (`60 bytes` total). An array of `char *` lets each string occupy only its exact length.
+
+- **OS entry point (`argv`):** In `int main(int argc, char *argv[])`, the kernel places command-line argument strings on the stack and passes `argv` as an array of `char *`. When passed into another function, `argv` decays to `char **`.
+
+- **Operator precedence gotcha:** `[]` binds tighter than `*`:
+    
+    - `int *arr[5];` $\rightarrow$ **array** of 5 pointers to `int` (`40 bytes`).
+        
+    - `int (*ptr)[5];` $\rightarrow$ single **pointer** (`8 bytes`) to an array of 5 `int`s.
+        
+
+### 13.3 Void Pointers (`void *`)
+
+A `void *` is a **type-erased (generic) pointer**: it holds a raw memory address without any associated data type or byte width.
+
+**Two strict compiler rules:**
+1. **No direct dereferencing:** `*vp` is a compile-time error because the compiler does not know how many bytes to load (`1`, `4`, or `8`) or how to interpret the bits. Cast to a concrete pointer type first:
+
+```C
+int x = 10;
+void *vp = &x;
+
+// printf("%d\n", *vp);        // compile-time error
+printf("%d\n", *(int *)vp);    // valid: cast to int * before dereferencing
+```
+
+2. **No standard pointer arithmetic:** `vp + 1` is invalid in standard ISO C because `sizeof(void)` is undefined. To step byte-by-byte through raw memory, cast to `char *` or `uint8_t *` first. _(Note: GCC allows `vp + 1` as a non-standard 1-byte extension, which should be avoided for portability)._
+
+**Primary Systems Use Cases:**
+
+- **Raw memory APIs:** `malloc`, `calloc`, `memcpy`, and `memset` operate on untyped bytes and use `void *`. In C (unlike C++), `void *` implicitly converts to and from any object pointer type without requiring an explicit cast.
+
+- **Generic data structures and callbacks:** Since C lacks templates/generics, libraries use `void *` to stay type-agnostic (e.g., `qsort` passes `const void *a, const void *b` to your comparator function, and generic linked lists/hash tables store `void *data` payloads).
+
+### 13.4 Quick Comparison
+
+| **Syntax**  | **What It Holds**                | **Dereferencing / Indexing**              | **Common Use Case**                                       |
+| ----------- | -------------------------------- | ----------------------------------------- | --------------------------------------------------------- |
+| `T **`      | Address of a `T *` pointer       | `*pp` gives `T *`; `**pp` gives `T`       | Modifying a pointer inside a function; dynamic 2D arrays  |
+| `T *arr[N]` | Contiguous array of `N` pointers | `arr[i]` gives `T *`; `*arr[i]` gives `T` | Jagged string tables; `argv` CLI arguments                |
+| `void *`    | Untyped raw address              | Must cast `*(T *)vp` first                | `malloc`/`memcpy`; generic containers & `qsort` callbacks |

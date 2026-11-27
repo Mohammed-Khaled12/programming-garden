@@ -355,7 +355,7 @@ New Address = 0x1050 + 0x3000 = 0x4050
 محتاجين بس 3 Frames فاضية، أيًا كان مكانهم.
 
 ***بس فيه سؤال مهم:***
-البرنامج هيعرف إزاي إن Page 0 موجودة في Frame 5، وPage 1 موجودة في Frame 2؟ **Page Table**
+ال MMU هيعرف إزاي إن Page 0 موجودة في Frame 5، وPage 1 موجودة في Frame 2؟ **Page Table**
 
 الـ **Page Table** عبارة عن جدول بيحتفظ بمعلومات عن ترجمة الـ Virtual Pages إلى Physical Frames.
 يعني هو أشبه بدليل عناوين.
