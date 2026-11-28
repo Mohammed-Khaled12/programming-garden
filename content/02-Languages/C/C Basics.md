@@ -674,3 +674,140 @@ printf("%d\n", *(int *)vp);    // valid: cast to int * before dereferencing
 | `T **`      | Address of a `T *` pointer       | `*pp` gives `T *`; `**pp` gives `T`       | Modifying a pointer inside a function; dynamic 2D arrays  |
 | `T *arr[N]` | Contiguous array of `N` pointers | `arr[i]` gives `T *`; `*arr[i]` gives `T` | Jagged string tables; `argv` CLI arguments                |
 | `void *`    | Untyped raw address              | Must cast `*(T *)vp` first                | `malloc`/`memcpy`; generic containers & `qsort` callbacks |
+
+## 14. Compilation & Memory Debugging Toolchain
+
+When working outside an IDE, building and verifying C systems code relies on chaining the compiler, shell control operators, and dynamic memory instrumentation in a single pipeline:
+
+```Bash
+gcc -Wall -Wextra -g -o m m.c && valgrind --leak-check=full ./m
+```
+
+### 14.1 `gcc` Compilation Pipeline & Flags
+
+`gcc` is a compiler driver that passes `m.c` through four stages to produce an ELF executable: **preprocessor** (`cpp`, expands `#include` and macros) $\rightarrow$ **compiler** (`cc1`, emits assembly) $\rightarrow$ **assembler** (`as`, emits `.o` machine code) $\rightarrow$ **linker** (`ld`, links against `libc`).
+[[CPP Headers#📚 C++ Libraries & Headers |LOOK HERE]]
+
+|**Flag / Token**|**Purpose**|
+|---|---|
+|`-Wall`|Enables common compiler warnings (unused variables, uninitialized reads, `printf` format mismatches) even when syntax is valid.|
+|`-Wextra`|Enables additional strict warnings omitted by `-Wall` (signed/unsigned comparisons, unused function parameters).|
+|`-g`|Embeds **DWARF** debug metadata into the binary, mapping machine-code instruction addresses back to source filenames, functions, and line numbers.|
+|`-o m`|Sets the output executable name to `m` (without `-o`, `gcc` defaults to `a.out`).|
+|`m.c`|Input C source file.|
+
+- **Why `-g` matters:** The CPU only sees raw virtual addresses (e.g., `0x401149`). Without `-g`, Valgrind and GDB can only report raw hex addresses; with `-g`, they report the exact file and line number where a leak or crash occurred.
+    
+
+### 14.2 Shell Chaining (`&&`) & Exit Status
+
+Every Linux process returns an integer **exit status** to the parent shell upon termination (`0` indicates success; any non-zero value indicates failure, matching `return 0;` vs `return 1;` in `main`).
+
+- **`&&` (conditional execution):** Runs the right-hand command **only if** the left-hand command exits with status `0`. If `gcc` fails due to a syntax error, `&&` aborts the pipeline so `valgrind` does not run against a stale binary from an earlier build.
+    
+- **Gotcha (`&&` vs `;`):** Using `;` instead of `&&` runs the second command unconditionally, even if compilation failed.
+    
+
+### 14.3 `valgrind` (Memcheck) & Execution (`./m`)
+
+- **How Valgrind works under the hood:** Valgrind's default tool (**Memcheck**) uses dynamic binary instrumentation—it runs your binary inside a **synthetic CPU** and maintains **shadow memory** that tracks the state of every single byte (whether it was allocated, initialized, or freed). It also intercepts `malloc`, `calloc`, `realloc`, and `free` to record allocation call stacks. _(Because every instruction is instrumented, programs run ~10–20x slower under Valgrind)._
+    
+- **`--leak-check=full`:** Forces Valgrind to print complete stack traces (resolved via `-g` debug info) for each leaked block rather than just a summary byte count:
+    
+    - **Definitely lost:** Heap memory was allocated, and no pointer in the program still references it (true leak).
+        
+    - **Still reachable:** A valid pointer still exists when `main` returns, but `free()` was never called before process exit.
+        
+- **`./m`:** Executes `m` from the current directory (`.`). Linux omits `.` from `$PATH` by default so binaries in the working directory cannot accidentally shadow system commands.
+
+## 15. Command-Line Arguments & File I/O
+
+Systems utilities communicate with the shell and kernel through command-line arguments injected onto the process stack at startup and buffered `FILE` streams backed by kernel file descriptors.
+
+### 15.1 Command-Line Arguments (`argc` & `argv`)
+
+To accept command-line arguments, `main` uses the standard two-parameter signature:
+
+```C
+int main(int argc, char *argv[])   // char **argv is identical due to pointer decay
+```
+
+- **`argc` (Argument Count):** Number of whitespace-delimited tokens passed on the command line, **including the program name itself** (`argc` is always $\ge 1$).
+- **`argv` (Argument Vector):** A null-terminated array of `char *` pointers (`argv[argc] == NULL` is guaranteed by the C standard), where `argv[0]` is the invocation name and `argv[1 .. argc - 1]` are the user arguments.
+
+**Under the hood (`execve` & Process Stack):** When you run `./wcat a.txt b.txt`, the shell splits the input into tokens and calls the `execve()` system call. Before entering `main`, the Linux kernel copies the raw argument strings to the top of the new process's stack, builds the `argv` pointer table beneath them, and loads `argc` (`rdi`) and `argv` (`rsi`) into CPU registers:
+
+```Plaintext
+High Addresses (Top of Stack)
++---------------------------------------------------+
+| "./wcat\0" | "a.txt\0" | "b.txt\0"                |  <-- actual string bytes
++---------------------------------------------------+
+| argv[0] | argv[1] | argv[2] | argv[3] (NULL)      |  <-- array of 8-byte char* pointers
++---------------------------------------------------+
+     |         |         |
+     +---------+---------+---> point up into the string bytes above
+```
+
+- **Gotcha (Parsing numbers):** Every element in `argv` is a string (`char *`). To convert an argument to an integer, use `strtol()` rather than `atoi()` (which has undefined behavior on overflow and cannot distinguish `"0"` from invalid text).
+
+### 15.2 Buffered File Streams (`<stdio.h>`)
+
+C standard I/O wraps low-level OS **file descriptors** (small integers managed by the kernel: `0 = stdin`, `1 = stdout`, `2 = stderr`, `3+ = opened files`) inside an opaque user-space `FILE` struct.
+
+- **Why `FILE *` exists:** Invoking a `read()` or `write()` system call for every single byte is expensive due to user/kernel mode switches. `libc` attaches a user-space memory buffer (typically 4 KB) to each `FILE` struct to read and write chunks in bulk.
+    
+
+|**Function**|**Behavior**|
+|---|---|
+|`FILE *fopen(const char *path, const char *mode)`|Opens `path` via the `openat()` syscall and returns an initialized `FILE *`, or `NULL` on failure (setting `errno`).|
+|`char *fgets(char *buf, int size, FILE *fp)`|Reads up to `size - 1` bytes from `fp`, stopping early after `'\n'` (which is preserved in `buf`) or `EOF`, and appends `'\0'`. Returns `NULL` on `EOF` or error.|
+|`int fprintf(FILE *fp, const char *fmt, ...)`|Formatted write to any stream (`stdout`, `stderr`, or an opened file).|
+|`int fclose(FILE *fp)`|Flushes any buffered output, frees the `FILE` struct's internal buffer, and invokes `close()` to release the kernel file descriptor.|
+
+**Common `fopen` Modes:**
+
+| **Mode**        | **Meaning**             | **If File Exists**                                | **If File Does Not Exist** |
+| --------------- | ----------------------- | ------------------------------------------------- | -------------------------- |
+| `"r"`           | Read text               | Opens at byte 0                                   | Fails (`NULL`)             |
+| `"w"`           | Write text              | **Truncates to 0 bytes**                          | Creates new file           |
+| `"a"`           | Append text             | Writes at end of file                             | Creates new file           |
+| `"rb"` / `"wb"` | Read / write raw binary | Same as `"r"` / `"w"` without newline translation | Same as `"r"` / `"w"`      |
+
+### 15.3 Reading Files Safely & Error Handling
+
+```C
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(int argc, char *argv[]) {
+    if (argc == 1) {
+        return 0;
+    }
+
+    char buffer[4096];
+
+    for (int i = 1; i < argc; i++) {
+        FILE *fp = fopen(argv[i], "r");
+        if (fp == NULL) {
+            perror("fopen");   // prints "fopen: No such file or directory" to stderr
+            return 1;          // non-zero exit status signals failure to the shell
+        }
+
+        while (fgets(buffer, sizeof(buffer), fp) != NULL) {
+            printf("%s", buffer);   // do NOT add '\n': buffer already retains it
+        }
+
+        fclose(fp);   // release kernel file descriptor before opening the next file
+    }
+
+    return 0;
+}
+```
+
+**Systems Rules & Gotchas:**
+
+1. **Lines longer than `buffer`:** If a file line has 10,000 characters and `buffer` is 4,096 bytes, `fgets` reads the first 4,095 bytes without a newline, `printf("%s", buffer)` prints them without adding a break, and the next loop iteration continues seamlessly from byte 4,095.
+    
+2. **File descriptor leaks:** Every open `FILE *` consumes a slot in the kernel's per-process file descriptor table (default soft limit is 1,024 on Linux, visible via `ulimit -n`). Always call `fclose(fp)` inside the loop once done with each file.
+    
+3. **`stdout` vs. `stderr`:** Write normal program output to `stdout` (`printf`) and error diagnostics to `stderr` (`fprintf(stderr, ...)` or `perror(...)`) so error text does not corrupt downstream shell pipes (`./prog | grep ...`), unless a specification explicitly mandates `stdout`.

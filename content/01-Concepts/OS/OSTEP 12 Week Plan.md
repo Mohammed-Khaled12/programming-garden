@@ -65,26 +65,28 @@ You know C++, so only learn what is *different* in C.
 - [x] Installed: `gcc`, `gdb`, `make`, `valgrind`, `git`, `python3`, `qemu`
 - [x] Cloned `ostep-homework` and `ostep-projects`
 - [x] Created your own `ostep/` Git repo with `notes/`, `homework/`, `projects/`
-- [ ] C: pointers, arrays, `char *` vs `char[]`
-- [ ] C: null-terminated strings (`strlen`, `strcpy`, `strncpy`, `strcmp`)
-- [ ] C: `malloc` / `calloc` / `realloc` / `free`, and checking `NULL`
-- [ ] C: `struct` + functions instead of classes
-- [ ] C: `printf`, `fprintf(stderr, ...)`, `argc` / `argv`
-- [ ] C: file I/O (`fopen`, `getline`, `fread`, `fwrite`, `fclose`)
-- [ ] Makefile basics ("Getting Started" and "Targets" only)
-- [ ] `gdb`: `break`, `run`, `next`, `step`, `print`, `bt`
-- [ ] `valgrind ./a.out`: caused and read a leak report on purpose
-- [ ] **Litmus test:** `initial-utilities` (wcat, wgrep, wzip, wunzip) done in about 2 hours of writing time
-- [ ] Anki deck created
+- [x] C: pointers, arrays, `char *` vs `char[]`
+- [x] C: null-terminated strings (`strlen`, `strcpy`, `strncpy`, `strcmp`)
+- [x] C: `malloc` / `calloc` / `realloc` / `free`, and checking `NULL`
+- [x] C: `struct` + functions instead of classes
+- [x] C: `printf`, `fprintf(stderr, ...)`, `argc` / `argv`
+- [x] `gdb`: `break`, `run`, `next`, `step`, `print`, `bt`
+- [x] `valgrind ./a.out`: caused and read a leak report on purpose
+- [ ] **Litmus test:** `initial-utilities` (wcat, wgrep, wzip, wunzip) done in about 2 hours of writing time (wcat only tell now)
 
-**Resources:** *Modern C* (Gustedt, free, early chapters), CS50 Manual Pages, `cdecl`. Avoid GeeksforGeeks / TutorialsPoint for C.
+**Resources:** 
+[Teej BootDev Course](https://www.boot.dev/courses/learn-memory-management-c)
+[Good Tutorial](https://youtube.com/playlist?list=PLA1FTfKBAEX4hblYoH6mnq0zsie2w6Wif&si=2keQXOj7-rM6QPeW)
 **Linux lens:** compile with `-Wall -Wextra -g`, break something on purpose (double free, out of bounds), read the error.
+
+--> [[C Basics|WEEK 0 Notes is HERE ]]
 
 ---
 
 # PART 1: VIRTUALIZATION
 
 ## Week 1: Processes and CPU Virtualization
+
 **Videos (5):** L1 P1, P2, P3 | L2 P1 | D3 (shell project)
 **Chapters:** 1, 2, 3 (Dialogues), 4 (Processes), 5 (Process API), 6 (Direct Execution)
 
