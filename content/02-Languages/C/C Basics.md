@@ -311,7 +311,7 @@ A `union` looks like a `struct` in syntax, but allocates memory in the exact opp
 - A `union` reserves enough space to hold only **one** member at a time (`OR`).
 - `sizeof(union)` equals the size of its **largest member**, rounded up to a multiple of the strictest alignment requirement among its members (the same trailing padding rule from section 10.1).
 
-```C
+```c
 struct S {
     char   c;    // offset 0 (+ 3 bytes padding)
     int    i;    // offset 4
@@ -348,7 +348,7 @@ union U (8 bytes — the same 8 bytes viewed 3 ways):
 
 Because a raw `union` is "blind" to its active type, systems code almost always wraps a `union` inside a `struct` alongside an `enum` tag that records which field is currently valid. This pattern is called a **tagged union** (or **sum type**).
 
-```C
+```c
 typedef enum {
     TYPE_INT,
     TYPE_FLOAT,
@@ -374,7 +374,7 @@ typedef struct {
 Beyond saving memory, unions let you inspect the **exact same raw bytes** through different type lenses without copying data or violating strict aliasing rules.
 
 1. **Type punning (Networking & Endianness):** In C (C99/C11+), reading a different union member than the one last written is explicitly allowed for inspecting raw byte representations (unlike C++, where it is undefined behavior).
-```C
+```c
 #include <stdint.h>
 
 typedef union {
@@ -387,7 +387,7 @@ addr.full_ip = 0xC0A80101; // access individual bytes via addr.octets[0..3]
 ```
 
 2. **OS Kernel & Syscall Interfaces:** Linux system calls use unions to pass flexible user context into the kernel without bloating kernel structures. For example, `epoll_data_t` lets you attach either a file descriptor (`int fd`) or a pointer to a connection struct (`void *ptr`) in the same 8-byte slot:
-```C
+```c
 typedef union epoll_data {
     void    *ptr;
     int      fd;
@@ -595,7 +595,7 @@ Type:        int **              int *                int
 
 1. **Mutating a caller's pointer (out-parameters):** Because C passes all arguments by value, passing `int *p` to a function only passes a copy of the address. To make a function allocate memory and update the caller's pointer variable itself, pass `&p` (`int **`):
 
-```C
+```c
 #include <stdlib.h>
 
 void allocate_int(int **pp, int val) {
@@ -619,7 +619,7 @@ _(Standard library functions like `getline(&lineptr, &n, stdin)` and `strtol(str
 ### 13.2 Array of Pointers (`T *arr[N]`)
 
 Unlike a standard array (`int nums[3]`) that stores values contiguously, an **array of pointers** stores contiguous 8-byte memory addresses, each pointing to a separate location.
-```C
+```c
 const char *langs[3] = {"C", "Python", "Rust"};
 ```
 
@@ -651,7 +651,7 @@ A `void *` is a **type-erased (generic) pointer**: it holds a raw memory address
 **Two strict compiler rules:**
 1. **No direct dereferencing:** `*vp` is a compile-time error because the compiler does not know how many bytes to load (`1`, `4`, or `8`) or how to interpret the bits. Cast to a concrete pointer type first:
 
-```C
+```c
 int x = 10;
 void *vp = &x;
 
@@ -728,7 +728,7 @@ Systems utilities communicate with the shell and kernel through command-line arg
 
 To accept command-line arguments, `main` uses the standard two-parameter signature:
 
-```C
+```c
 int main(int argc, char *argv[])   // char **argv is identical due to pointer decay
 ```
 
@@ -775,7 +775,7 @@ C standard I/O wraps low-level OS **file descriptors** (small integers managed b
 
 ### 15.3 Reading Files Safely & Error Handling
 
-```C
+```c
 #include <stdio.h>
 #include <stdlib.h>
 
